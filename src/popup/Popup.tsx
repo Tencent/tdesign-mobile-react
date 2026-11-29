@@ -129,11 +129,7 @@ const Popup: React.FC<PopupProps> = (props) => {
       >
         {withNativeProps(
           props,
-          <div
-            ref={contentRef}
-            className={classnames(name, `${name}--${placement}`, { [`${name}--with-max-width`]: hasMaxWidth })}
-            style={contentStyle}
-          >
+          <div ref={contentRef} className={classnames([name, `${name}--${placement}`])} style={contentStyle}>
             {closeBtnNode}
             {parseTNode(children)}
           </div>,
