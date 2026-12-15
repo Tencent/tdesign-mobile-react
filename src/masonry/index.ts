@@ -1,4 +1,5 @@
 import _Masonry from './Masonry';
+import './style/index.js';
 
 export * from './type';
 
