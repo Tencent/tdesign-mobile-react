@@ -1,4 +1,4 @@
-import React, { Children, isValidElement, useEffect, useMemo, useRef } from 'react';
+import React, { Children, Fragment, isValidElement, useEffect, useMemo, useRef } from 'react';
 import classNames from 'classnames';
 import { isEqual } from 'lodash-es';
 import { TdMasonryProps, MasonryItemLayout } from './type';
@@ -7,10 +7,16 @@ import { usePrefixClass } from '../hooks/useClass';
 import useDefaultProps from '../hooks/useDefaultProps';
 import useLatest from '../hooks/useLatest';
 import useContainerObserver from './hooks/useContainerObserver';
-import useItemHeights from './hooks/useItemHeights';
+import useItemSizes from './hooks/useItemSizes';
 import { masonryDefaultProps } from './defaultProps';
 import parseTNode from '../_util/parseTNode';
-import { computeMasonryLayout, needMeasure, type MasonrySizeItem } from '../_common/js/masonry/utils';
+import {
+  computeMasonryLayout,
+  needMeasure,
+  type MasonryKey,
+  type MasonryRect,
+  type MasonrySizeItem,
+} from '../_common/js/masonry/utils';
 
 export interface MasonryProps extends TdMasonryProps, StyledProps {}
 
@@ -18,9 +24,33 @@ interface NormalizedItem extends MasonrySizeItem {
   node: React.ReactNode;
 }
 
+interface ChildEntry {
+  key: MasonryKey;
+  element: React.ReactElement;
+}
+
 const toPositiveNumber = (value: unknown): number | undefined => {
   const num = Number(value);
   return Number.isFinite(num) && num > 0 ? num : undefined;
+};
+
+/**
+ * 展开 children 中的 Fragment（含嵌套），每个非 Fragment 元素为一项。
+ * 优先使用元素自身的 key；未设置 key 时以所在层级的路径作为兜底 key。
+ */
+const flattenChildren = (nodes: React.ReactNode, path = ''): ChildEntry[] => {
+  const result: ChildEntry[] = [];
+  Children.forEach(nodes, (child, index) => {
+    if (!isValidElement(child)) return;
+    const fallbackKey: MasonryKey = path ? `${path}.${index}` : index;
+    if (child.type === Fragment) {
+      const fragmentChildren = (child.props as { children?: React.ReactNode }).children;
+      result.push(...flattenChildren(fragmentChildren, String(child.key ?? fallbackKey)));
+      return;
+    }
+    result.push({ key: child.key ?? fallbackKey, element: child });
+  });
+  return result;
 };
 
 const Masonry: React.FC<MasonryProps> = (originProps) => {
@@ -28,6 +58,7 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
   const { className, style, column, children, gap, items, renderItem, strategy, type, onLayoutChange } = props;
   const masonryClass = usePrefixClass('masonry');
   const containerRef = useRef<HTMLDivElement>(null);
+  const isRowLayout = type === 'fixed-height';
 
   const {
     column: resolvedColumn,
@@ -41,21 +72,18 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
     masonryDefaultProps.gap as number,
   );
 
-  const { heights, getItemRef } = useItemHeights();
+  const { sizes, getItemRef } = useItemSizes();
   const normalizedItems = useMemo<NormalizedItem[]>(() => {
     if (children) {
-      const list: NormalizedItem[] = [];
-      Children.forEach(parseTNode(children), (child, index) => {
-        if (!isValidElement(child)) return;
-        const { width, height } = (child.props || {}) as { width?: unknown; height?: unknown };
-        list.push({
-          key: child.key ?? index,
+      return flattenChildren(parseTNode(children)).map(({ key, element }) => {
+        const { width, height } = (element.props || {}) as { width?: unknown; height?: unknown };
+        return {
+          key,
           width: toPositiveNumber(width),
           height: toPositiveNumber(height),
-          node: child,
-        });
+          node: element,
+        };
       });
-      return list;
     }
     if (!items?.length || !renderItem) return [];
     return items.map((item, index) => ({
@@ -69,13 +97,19 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
   const layout = useMemo(
     () =>
       computeMasonryLayout(
-        normalizedItems.map(({ key, width, height }) => ({ key, width, height, measuredHeight: heights.get(key) })),
+        normalizedItems.map(({ key, width, height }) => ({
+          key,
+          width,
+          height,
+          measuredWidth: sizes.get(key)?.width,
+          measuredHeight: sizes.get(key)?.height,
+        })),
         { type, strategy, containerWidth, column: resolvedColumn, gap: resolvedGap },
       ),
-    [normalizedItems, heights, type, strategy, containerWidth, resolvedColumn, resolvedGap],
+    [normalizedItems, sizes, type, strategy, containerWidth, resolvedColumn, resolvedGap],
   );
 
-  // 布局稳定（容器宽度已知且所有项高度已确定）且结果变化时才触发 onLayoutChange
+  // 布局稳定（容器宽度已知且所有项尺寸已确定）且结果变化时才触发 onLayoutChange
   const onLayoutChangeRef = useLatest(onLayoutChange);
   const lastLayoutRef = useRef<MasonryItemLayout[] | null>(null);
 
@@ -86,25 +120,33 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
     onLayoutChangeRef.current?.(layout.items);
   }, [layout, containerWidth, onLayoutChangeRef]);
 
+  const getItemStyle = (item: NormalizedItem, rect: MasonryRect, measure: boolean): React.CSSProperties => {
+    const visible = containerWidth > 0 && (!measure || sizes.has(item.key));
+    const baseStyle: React.CSSProperties = {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
+      visibility: visible ? undefined : 'hidden',
+    };
+    // 行布局：高度固定，宽度由内容决定并测量，最大不超过容器宽度
+    if (isRowLayout) {
+      return { ...baseStyle, height: item.height, maxWidth: containerWidth || undefined };
+    }
+    // 列布局：宽度为单列宽，需要测量的项高度由内容决定
+    return { ...baseStyle, width: rect.width, height: measure ? undefined : rect.height };
+  };
+
   const renderMasonryBody = () =>
     normalizedItems.map((item, index) => {
       const rect = layout.items[index];
       const measure = needMeasure(type, item);
-      const visible = containerWidth > 0 && (!measure || heights.has(item.key));
       return (
         <div
           key={item.key}
           ref={measure ? getItemRef(item.key) : undefined}
           className={`${masonryClass}__item`}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: rect.width,
-            height: measure ? undefined : rect.height,
-            transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
-            visibility: visible ? undefined : 'hidden',
-          }}
+          style={getItemStyle(item, rect, measure)}
         >
           {item.node}
         </div>

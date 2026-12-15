@@ -72,6 +72,18 @@ export default function useContainerObserver(
     // 初始化时立即计算一次
     updateValues(target.clientWidth);
 
+    // 不支持 ResizeObserver 时降级为监听窗口尺寸变化
+    if (typeof ResizeObserver === 'undefined') {
+      if (typeof window === 'undefined') {
+        return undefined;
+      }
+      const handleResize = () => updateValues(target.clientWidth);
+      window.addEventListener('resize', handleResize);
+      return () => {
+        window.removeEventListener('resize', handleResize);
+      };
+    }
+
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         // 优先使用 borderBoxSize，兼容降级到 contentRect
