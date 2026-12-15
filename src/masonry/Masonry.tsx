@@ -72,7 +72,6 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
     masonryDefaultProps.gap as number,
   );
 
-  const { sizes, getItemRef } = useItemSizes();
   const normalizedItems = useMemo<NormalizedItem[]>(() => {
     if (children) {
       return flattenChildren(parseTNode(children)).map(({ key, element }) => {
@@ -85,7 +84,9 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
         };
       });
     }
-    if (!items?.length || !renderItem) return [];
+    if (!items?.length || !renderItem) {
+      return [];
+    }
     return items.map((item, index) => ({
       key: item.key,
       width: toPositiveNumber(item.width),
@@ -93,6 +94,8 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
       node: renderItem(item, index) as React.ReactNode,
     }));
   }, [children, items, renderItem]);
+
+  const { sizes, getItemRef } = useItemSizes(normalizedItems.map((item) => item.key));
 
   const layout = useMemo(
     () =>
@@ -109,13 +112,17 @@ const Masonry: React.FC<MasonryProps> = (originProps) => {
     [normalizedItems, sizes, type, strategy, containerWidth, resolvedColumn, resolvedGap],
   );
 
-  // 布局稳定（容器宽度已知且所有项尺寸已确定）且结果变化时才触发 onLayoutChange
+  // 容器宽度已知且所有项尺寸已确定且结果变化时才触发 onLayoutChange
   const onLayoutChangeRef = useLatest(onLayoutChange);
   const lastLayoutRef = useRef<MasonryItemLayout[] | null>(null);
 
   useEffect(() => {
-    if (!containerWidth || layout.pending) return;
-    if (isEqual(layout.items, lastLayoutRef.current)) return;
+    if (!containerWidth || layout.pending) {
+      return;
+    }
+    if (isEqual(layout.items, lastLayoutRef.current)) {
+      return;
+    }
     lastLayoutRef.current = layout.items;
     onLayoutChangeRef.current?.(layout.items);
   }, [layout, containerWidth, onLayoutChangeRef]);

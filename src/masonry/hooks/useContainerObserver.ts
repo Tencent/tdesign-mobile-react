@@ -101,7 +101,9 @@ export default function useContainerObserver(
 
   // 当 column/gap 配置变化时（非断点触发），也需要重新计算
   useEffect(() => {
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     const width = target.clientWidth;
     const newColumn = resolveBreakpointValue(width, column, defaultColumn);
     const newGap = resolveBreakpointValue(width, gap, defaultGap);

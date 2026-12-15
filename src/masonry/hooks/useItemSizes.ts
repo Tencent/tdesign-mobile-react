@@ -10,12 +10,9 @@ const supportResizeObserver = () => typeof ResizeObserver !== 'undefined';
 
 /**
  * 测量瀑布流各项渲染后的实际宽高。
- *
- * 通过 getItemRef(key) 获取 ref 回调并挂到对应元素上，元素挂载时开始监听、卸载时停止监听。
- * ref 回调按 key 缓存，避免每次渲染重复 unobserve/observe。
- * 不支持 ResizeObserver 的环境下，仅在元素挂载时测量一次。
+ * @param keys 当前所有项的 key，不在其中的项会被清理
  */
-export default function useItemSizes() {
+export default function useItemSizes(keys: MasonryKey[]) {
   const [sizes, setSizes] = useState<Map<MasonryKey, ItemSize>>(() => new Map());
   const observerRef = useRef<ResizeObserver | null>(null);
   const elementKeyRef = useRef(new WeakMap<Element, MasonryKey>());
@@ -67,25 +64,26 @@ export default function useItemSizes() {
       let callback = refCallbacksRef.current.get(key);
       if (!callback) {
         callback = (el: HTMLElement | null) => {
-          const observer = getObserver();
           const prevEl = elementsRef.current.get(key);
-          if (prevEl && prevEl !== el) {
+          if (prevEl === el) {
+            return;
+          }
+          const observer = getObserver();
+          if (prevEl) {
             observer?.unobserve(prevEl);
             elementKeyRef.current.delete(prevEl);
             elementsRef.current.delete(key);
           }
-          if (el) {
-            elementsRef.current.set(key, el);
-            elementKeyRef.current.set(el, key);
-            if (observer) {
-              observer.observe(el);
-            } else {
-              const rect = el.getBoundingClientRect();
-              updateSizes([[key, { width: rect.width, height: rect.height }]]);
-            }
+          if (!el) {
+            return;
+          }
+          elementsRef.current.set(key, el);
+          elementKeyRef.current.set(el, key);
+          if (observer) {
+            observer.observe(el);
           } else {
-            refCallbacksRef.current.delete(key);
-            updateSizes([[key, undefined]]);
+            const rect = el.getBoundingClientRect();
+            updateSizes([[key, { width: rect.width, height: rect.height }]]);
           }
         };
         refCallbacksRef.current.set(key, callback);
@@ -106,6 +104,28 @@ export default function useItemSizes() {
       observerRef.current = null;
     };
   }, [getObserver]);
+
+  // 清理已不存在的项：缓存的 ref 回调与已测得的尺寸
+  const prevKeysRef = useRef<MasonryKey[] | null>(null);
+  useEffect(() => {
+    const prevKeys = prevKeysRef.current;
+    if (prevKeys && prevKeys.length === keys.length && prevKeys.every((key, index) => Object.is(key, keys[index]))) {
+      return;
+    }
+    prevKeysRef.current = keys;
+
+    const activeKeys = new Set<MasonryKey>(keys);
+    const removed: Array<[MasonryKey, undefined]> = [];
+    refCallbacksRef.current.forEach((_, key) => {
+      if (!activeKeys.has(key)) {
+        refCallbacksRef.current.delete(key);
+        removed.push([key, undefined]);
+      }
+    });
+    if (removed.length) {
+      updateSizes(removed);
+    }
+  }, [keys, updateSizes]);
 
   return { sizes, getItemRef };
 }
